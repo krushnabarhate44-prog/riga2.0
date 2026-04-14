@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RIGA Pro Full Stack</title>
+  <style>
+    body { font-family: Arial, sans-serif; background:#f3f4f6; margin:0; color:#111827; }
+    .wrap { max-width:1200px; margin:0 auto; padding:24px; }
+    .grid { display:grid; gap:16px; }
+    .grid-2 { grid-template-columns: 1fr 1fr; }
+    .grid-3 { grid-template-columns: repeat(3,1fr); }
+    .grid-4 { grid-template-columns: repeat(4,1fr); }
+    .card { background:white; border:1px solid #e5e7eb; border-radius:20px; padding:18px; box-shadow:0 1px 2px rgba(0,0,0,.06); }
+    .hidden { display:none; }
+    input, button, select { width:100%; padding:12px; border-radius:12px; border:1px solid #d1d5db; box-sizing:border-box; }
+    button { background:#111827; color:white; cursor:pointer; border:none; }
+    button.secondary { background:#fff; color:#111827; border:1px solid #d1d5db; }
+    .row { display:flex; gap:12px; align-items:center; }
+    .between { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+    .pill { padding:6px 10px; border-radius:999px; border:1px solid #d1d5db; font-size:12px; }
+    .trade { background:#ecfdf5; color:#166534; border:1px solid #bbf7d0; }
+    .no-trade { background:#fef2f2; color:#991b1b; border:1px solid #fecaca; }
+    table { width:100%; border-collapse:collapse; }
+    th, td { padding:10px; border-bottom:1px solid #e5e7eb; text-align:left; font-size:14px; }
+    .muted { color:#6b7280; }
+    .small { font-size:12px; }
+    @media (max-width: 900px) { .grid-2, .grid-3, .grid-4 { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <div class="wrap grid" style="gap:20px;">
+    <div class="card" id="authCard">
+      <h2>RIGA Pro Full Stack</h2>
+      <p class="muted">Live market API + login + database + screenshot analysis</p>
+      <div class="grid grid-2">
+        <div class="card">
+          <h3>Register</h3>
+          <div class="grid">
+            <input id="regName" placeholder="Name" />
+            <input id="regEmail" placeholder="Email" />
+            <input id="regPassword" type="password" placeholder="Password" />
+            <button onclick="registerUser()">Create account</button>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Login</h3>
+          <div class="grid">
+            <input id="loginEmail" placeholder="Email" />
+            <input id="loginPassword" type="password" placeholder="Password" />
+            <button onclick="loginUser()">Login</button>
+          </div>
+        </div>
+      </div>
+      <p id="authMsg" class="small muted"></p>
+    </div>
+
+    <div id="app" class="hidden grid" style="gap:20px;">
+      <div class="between card">
+        <div>
+          <h2 style="margin:0;">RIGA Dashboard</h2>
+          <div class="muted small" id="welcomeText"></div>
+        </div>
+        <div class="row" style="width:auto;">
+          <button class="secondary" style="width:auto;" onclick="loadHistory()">Refresh history</button>
+          <button style="width:auto;" onclick="logoutUser()">Logout</button>
+        </div>
+      </div>
+
+      <div class="grid grid-4" id="stats"></div>
+
+      <div class="grid grid-2">
+        <div class="card">
+          <div class="between"><h3>Live market scan</h3><button style="width:auto;" onclick="loadMarket()">Reload live data</button></div>
+          <div id="marketTable"></div>
+        </div>
+
+        <div class="card">
+          <h3>Screenshot + decision</h3>
+          <div class="grid">
+            <select id="symbolSelect"></select>
+            <input id="minScore" type="number" value="70" placeholder="Minimum score" />
+            <input id="minRR" type="number" step="0.1" value="1.5" placeholder="Minimum R:R" />
+            <input id="screenshotInput" type="file" accept="image/*" />
+            <button onclick="analyzeAndEvaluate()">Analyze screenshot and evaluate</button>
+          </div>
+          <div id="analysisBox" class="small" style="margin-top:14px;"></div>
+          <div id="decisionBox" style="margin-top:14px;"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Trade history</h3>
+        <div id="historyTable"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let token = localStorage.getItem('riga_token') || '';
+    let currentUser = JSON.parse(localStorage.getItem('riga_user') || 'null');
+    let marketRows = [];
+    let lastScreenshotPath = null;
+
+    function setAuthState() {
+      const loggedIn = !!token;
+      document.getElementById('authCard').classList.toggle('hidden', loggedIn);
+      document.getElementById('app').classList.toggle('hidden', !loggedIn);
+      if (loggedIn && currentUser) {
+        document.getElementById('welcomeText').textContent = `Logged in as ${currentUser.name} (${currentUser.email})`;
+      }
+    }
+
+    async function api(path, options = {}) {
+      const res = await fetch(path, {
+        ...options,
+        headers: {
+          ...(options.headers || {}),
+          ...(token ? { Authorization: `Bearer ${token}` } : {})
+        }
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    }
+
+    async function registerUser() {
+      try {
+        const data = await api('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: regName.value,
+            email: regEmail.value,
+            password: regPassword.value
+          })
+        });
+        token = data.token;
+        currentUser = data.user;
+        localStorage.setItem('riga_token', token);
+        localStorage.setItem('riga_user', JSON.stringify(currentUser));
+        setAuthState();
+        await loadMarket();
+        await loadHistory();
+      } catch (e) {
+        authMsg.textContent = e.message;
+      }
+    }
+
+    async function loginUser() {
+      try {
+        const data = await api('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: loginEmail.value, password: loginPassword.value })
+        });
+        token = data.token;
+        currentUser = data.user;
+        localStorage.setItem('riga_token', token);
+        localStorage.setItem('riga_user', JSON.stringify(currentUser));
+        setAuthState();
+        await loadMarket();
+        await loadHistory();
+      } catch (e) {
+        authMsg.textContent = e.message;
+      }
+    }
+
+    function logoutUser() {
+      token = '';
+      currentUser = null;
+      localStorage.removeItem('riga_token');
+      localStorage.removeItem('riga_user');
+      setAuthState();
+    }
+
+    function renderStats() {
+      const best = [...marketRows].sort((a,b)=> (b.price||0) - (a.price||0))[0];
+      stats.innerHTML = `
+        <div class="card"><div class="small muted">Universe</div><div style="font-size:28px;font-weight:bold;">${marketRows.length}</div></div>
+        <div class="card"><div class="small muted">Data source</div><div style="font-size:18px;font-weight:bold;">${marketRows[0]?.dataSource || '—'}</div></div>
+        <div class="card"><div class="small muted">Best live price</div><div style="font-size:28px;font-weight:bold;">${best?.price?.toFixed?.(2) || '—'}</div></div>
+        <div class="card"><div class="small muted">Tracked symbol</div><div style="font-size:18px;font-weight:bold;">${best?.symbol || '—'}</div></div>`;
+    }
+
+    function renderMarket() {
+      symbolSelect.innerHTML = marketRows.map(row => `<option value="${row.symbol}">${row.symbol}</option>`).join('');
+      marketTable.innerHTML = `
+        <table>
+          <thead><tr><th>Symbol</th><th>Price</th><th>Trend</th><th>Pattern</th><th>Source</th></tr></thead>
+          <tbody>
+            ${marketRows.map(row => `
+              <tr>
+                <td>${row.symbol}</td>
+                <td>${Number(row.price || 0).toFixed(2)}</td>
+                <td>${row.trend}</td>
+                <td>${row.pattern}</td>
+                <td>${row.dataSource}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    async function loadMarket() {
+      const data = await api('/api/market');
+      marketRows = data.market || [];
+      renderStats();
+      renderMarket();
+    }
+
+    async function analyzeAndEvaluate() {
+      const symbol = symbolSelect.value;
+      const selected = marketRows.find(x => x.symbol === symbol);
+      if (!selected) return;
+
+      const file = screenshotInput.files[0];
+      let analysis = {
+        screenshotProvided: false,
+        chartReadable: false,
+        candlesClean: false,
+        zoneRespected: false,
+        invalidationClear: false,
+        summary: 'No screenshot uploaded.'
+      };
+      lastScreenshotPath = null;
+
+      if (file) {
+        const formData = new FormData();
+        formData.append('screenshot', file);
+        formData.append('symbol', selected.symbol);
+        formData.append('timeframe', selected.timeframe);
+        const upload = await fetch('/api/screenshot/analyze', {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body: formData
+        });
+        const uploadData = await upload.json();
+        if (!upload.ok) throw new Error(uploadData.error || 'Upload failed');
+        analysis = uploadData.analysis;
+        lastScreenshotPath = uploadData.screenshotPath;
+      }
+
+      analysisBox.innerHTML = `
+        <div class="card">
+          <div><strong>Automatic screenshot analysis</strong></div>
+          <div class="small muted" style="margin-top:8px;">${analysis.summary}</div>
+          <div class="small" style="margin-top:8px;">Readable: ${analysis.chartReadable} | Candles clean: ${analysis.candlesClean} | Zone respected: ${analysis.zoneRespected} | Invalidation clear: ${analysis.invalidationClear}</div>
+        </div>`;
+
+      const result = await api('/api/trades/evaluate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          marketRow: selected,
+          screenshotAnalysis: analysis,
+          minScore: Number(minScore.value || 70),
+          minRR: Number(minRR.value || 1.5),
+          screenshotPath: lastScreenshotPath
+        })
+      });
+
+      const engine = result.engine;
+      decisionBox.innerHTML = `
+        <div class="card ${engine.decision === 'TRADE' ? 'trade' : 'no-trade'}">
+          <div class="small">Final engine decision</div>
+          <div style="font-size:30px;font-weight:bold;">${engine.decision}</div>
+          <div class="small">Score: ${engine.score}% | Side: ${engine.side} | R:R: ${engine.rr ? engine.rr.toFixed(2) : '—'}</div>
+          <div class="small" style="margin-top:8px;">Reasons: ${engine.reasons.join(' | ')}</div>
+          <div class="small" style="margin-top:8px;">Warnings: ${engine.warnings.length ? engine.warnings.join(' | ') : 'No warnings'}</div>
+        </div>`;
+
+      await loadHistory();
+    }
+
+    async function loadHistory() {
+      const data = await api('/api/trades/history');
+      historyTable.innerHTML = `
+        <table>
+          <thead><tr><th>Time</th><th>Symbol</th><th>Decision</th><th>Score</th><th>R:R</th><th>Screenshot</th></tr></thead>
+          <tbody>
+            ${(data.trades || []).map(t => `
+              <tr>
+                <td>${t.created_at}</td>
+                <td>${t.symbol}</td>
+                <td><span class="pill ${t.decision === 'TRADE' ? 'trade' : 'no-trade'}">${t.decision}</span></td>
+                <td>${t.score}</td>
+                <td>${t.rr ? Number(t.rr).toFixed(2) : '—'}</td>
+                <td>${t.screenshot_path ? `<a href="${t.screenshot_path}" target="_blank">view</a>` : '—'}</td>
+              </tr>`).join('')}
+          </tbody>
+        </table>`;
+    }
+
+    setAuthState();
+    if (token) {
+      loadMarket().catch(err => authMsg.textContent = err.message);
+      loadHistory().catch(err => authMsg.textContent = err.message);
+    }
+  </script>
+</body>
+</html>
